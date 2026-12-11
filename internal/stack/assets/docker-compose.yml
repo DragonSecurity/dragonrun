@@ -50,7 +50,7 @@ services:
       - "127.0.0.1:${PORT_BOUNCER:-6432}:6432"
 
   mailpit:
-    image: axllent/mailpit@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: axllent/mailpit@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
     container_name: dragonrun-mailpit
     restart: unless-stopped
     environment:
