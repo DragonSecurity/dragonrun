@@ -69,22 +69,78 @@ func escapeModule(m string) string {
 	return b.String()
 }
 
-// installDir is where `go install` will actually put the new binary. It is not
-// necessarily where the running one lives -- a binary from a release tarball
-// dropped in /usr/local/bin stays there, shadowing the update -- and silently
-// updating a copy that is not on PATH is the worst outcome.
-func installDir() string {
-	if out, err := exec.Command("go", "env", "GOBIN").Output(); err == nil {
-		if d := strings.TrimSpace(string(out)); d != "" {
-			return d
+// runningBinary is the file `update` replaces: the one executing right now,
+// with symlinks followed so a link on PATH keeps pointing where it did.
+func runningBinary() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("could not work out which binary is running: %w", err)
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return "", fmt.Errorf("could not resolve the running binary: %w", err)
+	}
+	if inGoBuildDir(self) {
+		return "", fmt.Errorf("this is running through `go run`, so there is no installed binary to replace")
+	}
+	return self, nil
+}
+
+// inGoBuildDir reports whether path is one `go run` executes from: a
+// go-build123 temp directory, or the go-build cache itself, where overwriting
+// an entry would corrupt it.
+func inGoBuildDir(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Dir(path)), "/") {
+		if strings.HasPrefix(part, "go-build") {
+			return true
 		}
 	}
-	if out, err := exec.Command("go", "env", "GOPATH").Output(); err == nil {
-		if d := strings.TrimSpace(string(out)); d != "" {
-			return filepath.Join(d, "bin")
-		}
+	return false
+}
+
+// goInstall runs `go install target` with GOBIN pointed at dir. Overriding it
+// is the point: version managers such as mise set GOBIN to a directory
+// belonging to one Go version, and a binary left there disappears from PATH
+// the next time Go is upgraded.
+func goInstall(ctx context.Context, target, dir string) error {
+	install := exec.CommandContext(ctx, "go", "install", target)
+	install.Env = append(os.Environ(), "GOBIN="+dir)
+	install.Stdout, install.Stderr = os.Stderr, os.Stderr // keep stdout clean for scripts
+	if err := install.Run(); err != nil {
+		return fmt.Errorf("go install failed: %w", err)
 	}
-	return ""
+	return nil
+}
+
+// replaceBinary has install put a new binary in a staging directory, then
+// renames it over self.
+//
+// Staging sits beside self rather than in the system temp directory so the
+// rename stays on one filesystem and is atomic: self is always either the
+// whole old binary or the whole new one. It also means an unwritable directory
+// is reported before anything is downloaded.
+func replaceBinary(self string, install func(dir string) error) error {
+	staging, err := os.MkdirTemp(filepath.Dir(self), ".dragonrun-update-")
+	if err != nil {
+		return fmt.Errorf("cannot replace %s, its directory is not writable: %w", self, err)
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+
+	if err := install(staging); err != nil {
+		return err
+	}
+	// Take whatever was built rather than assume its name: self may have been
+	// renamed, and a fork's module need not be called dragonrun.
+	built, err := os.ReadDir(staging)
+	if err != nil {
+		return err
+	}
+	if len(built) != 1 {
+		return fmt.Errorf("expected one new binary in %s, found %d", staging, len(built))
+	}
+	if err := os.Rename(filepath.Join(staging, built[0].Name()), self); err != nil {
+		return fmt.Errorf("could not replace %s: %w", self, err)
+	}
+	return nil
 }
 
 var updateCheck bool
@@ -94,9 +150,9 @@ var updateCmd = &cobra.Command{
 	GroupID: groupMachine,
 	Short:   "Check for a newer dragonrun and install it",
 	Long: `Asks the Go module proxy for the newest tagged release and, unless --check
-is given, installs it with ` + "`go install`" + ` -- the same command the README
-documents, so this never leaves you with a binary installed a way you did not
-choose.
+is given, builds it with ` + "`go install`" + ` and replaces the binary you ran,
+wherever that is. GOBIN is ignored, so an update never lands in a second
+copy elsewhere on PATH.
 
 It updates the BINARY only. Nothing about the running stack, the registry or
 any registered project is touched, and no container is restarted. Run
@@ -134,7 +190,7 @@ Requires the Go toolchain. If dragonrun came from a release archive instead,
 
 		target := module + "@" + l.Version
 		if updateCheck {
-			fmt.Printf("\ninstall it with:\n  go install %s\n", target)
+			fmt.Printf("\ninstall it with:\n  dragonrun update\n")
 			return nil
 		}
 
@@ -144,27 +200,18 @@ Requires the Go toolchain. If dragonrun came from a release archive instead,
 				"run `go install %s`", target)
 		}
 
-		// Warn BEFORE installing: after the fact the user has a new binary
-		// somewhere and an old one still answering to `dragonrun`.
-		if dir := installDir(); dir != "" {
-			if self, err := os.Executable(); err == nil {
-				if resolved, err := filepath.EvalSymlinks(self); err == nil {
-					self = resolved
-				}
-				if filepath.Dir(self) != dir {
-					fmt.Printf("\nnote: this binary is %s, but `go install` writes to %s\n", self, dir)
-					fmt.Printf("      the old one will keep answering unless %s comes first on PATH\n", dir)
-				}
-			}
+		self, err := runningBinary()
+		if err != nil {
+			return err
 		}
 
 		fmt.Printf("\ngo install %s\n", target)
-		install := exec.CommandContext(cmd.Context(), "go", "install", target)
-		install.Stdout, install.Stderr = os.Stderr, os.Stderr // keep stdout clean for scripts
-		if err := install.Run(); err != nil {
-			return fmt.Errorf("go install failed: %w", err)
+		if err := replaceBinary(self, func(dir string) error {
+			return goInstall(cmd.Context(), target, dir)
+		}); err != nil {
+			return err
 		}
-		fmt.Printf("\ninstalled %s — run `dragonrun version` to confirm\n", l.Version)
+		fmt.Printf("\nreplaced %s with %s\n", self, l.Version)
 		return nil
 	},
 }
