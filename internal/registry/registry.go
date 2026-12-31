@@ -40,6 +40,10 @@ type Project struct {
 	// shared by two other repos. It gets no caddy site and no host port, so it
 	// can never collide with a real one, and Upstream stays 0.
 	NoSite bool `json:"no_site,omitempty"`
+	// Wildcard also routes every single-label subdomain of Host to the same
+	// upstream, for an app that picks its tenant from the hostname. BASE_URL
+	// stays the plain Host.
+	Wildcard bool `json:"wildcard,omitempty"`
 	// extra carries members of this project's JSON object that this version
 	// has no field for. See preserve.go.
 	extra preserve
@@ -48,6 +52,18 @@ type Project struct {
 // Serves reports whether the project has an HTTP route. Everything that
 // renders a URL, claims a port, or writes a caddy site has to ask first.
 func (p Project) Serves() bool { return !p.NoSite }
+
+// Hosts are the addresses the edge routes to this project: its hostname, and
+// the wildcard beneath it when it has one.
+func (p Project) Hosts() []string {
+	if !p.Serves() {
+		return nil
+	}
+	if p.Wildcard {
+		return []string{p.Host, "*." + p.Host}
+	}
+	return []string{p.Host}
+}
 
 // TenantPrefix is the namespace a project owns in the shared cluster. Two
 // projects both creating a "tenant_1" would collide without it.

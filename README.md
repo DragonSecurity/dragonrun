@@ -229,6 +229,7 @@ The shared services get names too, over the same trusted TLS:
 | | |
 |---|---|
 | `https://<project>.test` | your app |
+| `https://*.<project>.test` | your app too, with `--wildcard` |
 | `https://mail.test` | Mailpit |
 | `https://pgweb.test` | pgweb |
 
@@ -241,6 +242,24 @@ is a real TLD and HSTS-preloaded, so plain HTTP breaks; and not `.local`, which
 is mDNS and will fight macOS.
 
 [rfc6761]: https://www.rfc-editor.org/rfc/rfc6761#section-6.2
+
+### Subdomains
+
+An app that reads its tenant from the hostname needs every subdomain routed to
+it, not just its own name:
+
+```sh
+dragonrun set saas --wildcard          # https://acme.saas.test -> the same port
+dragonrun set saas --wildcard=false    # back to https://saas.test only
+```
+
+`register` takes the flag too. The app sees the original `Host` header, and
+`BASE_URL` stays `https://saas.test`. An exact hostname beats the wildcard, so
+another project can still be registered with `--host admin.saas.test`. The
+wildcard covers one level: `acme.saas.test`, not `eu.acme.saas.test`.
+
+dex matches redirect URIs exactly, so OIDC callbacks through dex have to use the
+plain hostname.
 
 ### Two DNS modes
 
@@ -315,6 +334,7 @@ outlives any project. Installing the **binary** is not among them — that is
 | `db list \| create \| drop \| reset \| harden` | manage databases |
 | `tidy [path]` | delete per-project stack files, once safe |
 | `delete <name>` | unregister (`--data` also drops databases) |
+| `set <name>` | change its port, hostname, database, tenancy or wildcard |
 | `register` / `sync` | explicit registration; rebuild from the registry |
 
 ## Adopting and tidying up

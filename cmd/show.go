@@ -45,6 +45,9 @@ Defaults to the project matching the current directory name.`,
 		row(w, "\n")
 		if p.Serves() {
 			row(w, "  site\thttps://%s\t-> host port %d\n", p.Host, p.Upstream)
+			if p.Wildcard {
+				row(w, "  \thttps://*.%s\t(every subdomain, same port)\n", p.Host)
+			}
 		} else {
 			row(w, "  site\tnone\t(database only)\n")
 		}
