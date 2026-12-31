@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"git.dragonsecurity.io/dragonrun/internal/edge"
@@ -45,7 +46,7 @@ func findOrphans(c *registry.Config) ([]orphan, error) {
 	}
 	ownedHost := func(host string) bool {
 		for _, p := range c.Projects {
-			if p.Serves() && host == p.Host {
+			if slices.Contains(p.Hosts(), host) {
 				return true
 			}
 		}

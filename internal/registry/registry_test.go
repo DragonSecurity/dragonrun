@@ -1,6 +1,9 @@
 package registry
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestValidName(t *testing.T) {
 	ok := []string{"eyrie", "dragon-invoice", "autoglue-v2", "a1"}
@@ -96,5 +99,21 @@ func TestRecordCASupersedesOldFingerprints(t *testing.T) {
 	}
 	if len(c.TrustedCAs) != 1 || c.TrustedCAs[0] != "BBB" {
 		t.Errorf("TrustedCAs = %v, want only the current [BBB]", c.TrustedCAs)
+	}
+}
+
+func TestHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    Project
+		want []string
+	}{
+		{"plain", Project{Host: "a.test"}, []string{"a.test"}},
+		{"wildcard", Project{Host: "a.test", Wildcard: true}, []string{"a.test", "*.a.test"}},
+		{"no site", Project{Host: "a.test", Wildcard: true, NoSite: true}, nil},
+	} {
+		if got := tc.p.Hosts(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: Hosts() = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

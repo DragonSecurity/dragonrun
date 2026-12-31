@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -19,7 +21,12 @@ var (
 	regTenants  bool
 	regPath     string
 	regNoSite   bool
+	regWildcard bool
 )
+
+// errWildcardNoSite refuses a wildcard with nothing to route, rather than
+// storing a setting that has no effect.
+var errWildcardNoSite = errors.New("--wildcard needs a site — pass --upstream too")
 
 // reconcile makes the stack match one registry entry: role, database, route
 // and bookmark. register, set and sync all go through it, so a project cannot
@@ -61,7 +68,10 @@ though ` + "`dragonrun set`" + ` says it more plainly.
 --no-site (or --upstream 0) registers a project with no HTTP route at all: a
 migration scratch database, a worker, a schema two other repos share. It gets a
 role, a database and a bookmark, claims no host port, and can never collide
-with a project that does serve.`,
+with a project that does serve.
+
+--wildcard also routes *.<host> to the same port, for an app that reads its
+tenant from the subdomain. It covers one level: a.<host>, not a.b.<host>.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
@@ -115,6 +125,12 @@ with a project that does serve.`,
 		} else if p.Upstream == 0 {
 			p.NoSite = true
 		}
+		if cmd.Flags().Changed("wildcard") {
+			p.Wildcard = regWildcard
+			if p.Wildcard && !p.Serves() {
+				return errWildcardNoSite
+			}
+		}
 		if cmd.Flags().Changed("tenants") {
 			p.Tenants = regTenants
 		}
@@ -161,7 +177,7 @@ with a project that does serve.`,
 		}
 		if p.Serves() {
 			fmt.Printf("%s %s\n  https://%s -> host:%d\n  database %s (role %s)\n",
-				verb, p.Name, p.Host, p.Upstream, p.DB, p.Role)
+				verb, p.Name, strings.Join(p.Hosts(), ", "), p.Upstream, p.DB, p.Role)
 		} else {
 			fmt.Printf("%s %s\n  no site — database only\n  database %s (role %s)\n",
 				verb, p.Name, p.DB, p.Role)
@@ -266,6 +282,7 @@ func init() {
 	registerCmd.Flags().BoolVar(&regTenants, "tenants", false, "grant CREATEDB for runtime tenant databases")
 	registerCmd.Flags().StringVar(&regPath, "path", "", "repository path (default current directory)")
 	registerCmd.Flags().BoolVar(&regNoSite, "no-site", false, "database only: no hostname, no route, no host port")
+	registerCmd.Flags().BoolVar(&regWildcard, "wildcard", false, "also route every subdomain, *.<host>, to the app")
 	removeCmd.Flags().BoolVar(&rmData, "data", false, "also drop the databases and role")
 	root.AddCommand(registerCmd, removeCmd, syncCmd)
 }

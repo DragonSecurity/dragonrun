@@ -145,3 +145,43 @@ func TestServiceSiteYieldsToAProjectHoldingItsHostname(t *testing.T) {
 		}
 	}
 }
+
+func siteAddress(t *testing.T, p registry.Project) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("DRAGONRUN_HOME", dir)
+	if err := WriteSite(p); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "caddy", "sites", p.Name+".caddy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(string(b), "\n")[1]
+}
+
+// The wildcard is opt-in: a project without it must not start answering for
+// names nobody asked it to serve.
+func TestWildcardSiteAddress(t *testing.T) {
+	p := registry.Project{Name: "saas", Host: "saas.test", Upstream: 3000}
+	if got := siteAddress(t, p); got != "saas.test {" {
+		t.Errorf("plain site address = %q", got)
+	}
+	p.Wildcard = true
+	if got := siteAddress(t, p); got != "saas.test, *.saas.test {" {
+		t.Errorf("wildcard site address = %q", got)
+	}
+}
+
+// Caddy spells the wildcard differently on disk. Without the translation
+// `status` reports a live wildcard certificate as an orphan.
+func TestCertHost(t *testing.T) {
+	for dir, want := range map[string]string{
+		"saas.test":           "saas.test",
+		"wildcard_.saas.test": "*.saas.test",
+	} {
+		if got := certHost(dir); got != want {
+			t.Errorf("certHost(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}

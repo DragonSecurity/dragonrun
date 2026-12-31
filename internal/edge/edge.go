@@ -61,6 +61,9 @@ func bookmarksDir() (string, error) {
 // WriteSite renders the reverse proxy entry. The upstream is
 // host.docker.internal because the app runs on the HOST under mprocs -- caddy
 // is the only part of the request path that lives in docker.
+//
+// A wildcard shares the block with the plain hostname. Caddy prefers an exact
+// address over a wildcard, so another project can still hold a name under it.
 func WriteSite(p registry.Project) error {
 	dir, err := sitesDir()
 	if err != nil {
@@ -87,7 +90,7 @@ func WriteSite(p registry.Project) error {
 		respond "dragonrun: nothing listening on host port %d for %s ({err.status_code})" 502
 	}
 }
-`, p.Name, p.Host, CertLifetime, p.Upstream, p.Upstream, p.Name)
+`, p.Name, strings.Join(p.Hosts(), ", "), CertLifetime, p.Upstream, p.Upstream, p.Name)
 	return os.WriteFile(filepath.Join(dir, p.Name+".caddy"), []byte(body), 0o644)
 }
 
@@ -374,11 +377,20 @@ func CertHosts() ([]string, error) {
 	var hosts []string
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
-			hosts = append(hosts, l)
+			hosts = append(hosts, certHost(l))
 		}
 	}
 	sort.Strings(hosts)
 	return hosts, nil
+}
+
+// certHost turns a caddy certificate directory name back into the hostname it
+// covers. Caddy stores "*.app.test" as "wildcard_.app.test".
+func certHost(dir string) string {
+	if rest, ok := strings.CutPrefix(dir, "wildcard_."); ok {
+		return "*." + rest
+	}
+	return dir
 }
 
 // RootCA copies caddy's local CA out of the container so it can be trusted by

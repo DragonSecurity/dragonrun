@@ -180,6 +180,9 @@ var statusCmd = &cobra.Command{
 			if p.Tenants {
 				tenants = "  [multi-tenant]"
 			}
+			if p.Serves() && p.Wildcard {
+				tenants += "  [wildcard]"
+			}
 			if p.Serves() {
 				fmt.Printf("  %-20s https://%-24s -> host:%d%s\n",
 					p.Name, p.Host, p.Upstream, tenants)

@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -19,6 +20,7 @@ var (
 	setSite     bool
 	setNoSite   bool
 	setPath     string
+	setWildcard bool
 )
 
 // setCmd is `register` for a project that already exists. register can do all
@@ -43,6 +45,8 @@ to push them into its .env.
 --no-site turns a project into a database-only one: the route is removed and
 the host port released. --site gives it back.
 
+--wildcard also routes *.<host> to the project; --wildcard=false stops it.
+
 Unlike ` + "`register`" + `, this refuses a project that does not exist, so a typo
 cannot silently create a second one.`,
 	Args: cobra.ExactArgs(1),
@@ -59,14 +63,14 @@ cannot silently create a second one.`,
 		before := p
 
 		touched := false
-		for _, f := range []string{"upstream", "host", "db", "tenants", "site", "no-site", "path"} {
+		for _, f := range []string{"upstream", "host", "db", "tenants", "site", "no-site", "path", "wildcard"} {
 			if cmd.Flags().Changed(f) {
 				touched = true
 			}
 		}
 		if !touched {
 			return fmt.Errorf("nothing to change — pass at least one of " +
-				"--upstream, --host, --db, --tenants, --site/--no-site, --path")
+				"--upstream, --host, --db, --tenants, --site/--no-site, --path, --wildcard")
 		}
 		if !stack.Running() {
 			return fmt.Errorf("the stack is not running — run `dragonrun up` first")
@@ -95,6 +99,12 @@ cannot silently create a second one.`,
 		}
 		if cmd.Flags().Changed("host") {
 			p.Host = setHost
+		}
+		if cmd.Flags().Changed("wildcard") {
+			p.Wildcard = setWildcard
+			if p.Wildcard && !p.Serves() {
+				return errWildcardNoSite
+			}
 		}
 		if cmd.Flags().Changed("tenants") {
 			p.Tenants = setTenants
@@ -153,7 +163,7 @@ func changes(a, b registry.Project) []string {
 		if !p.Serves() {
 			return "no site (database only)"
 		}
-		return fmt.Sprintf("https://%s -> host:%d", p.Host, p.Upstream)
+		return fmt.Sprintf("https://%s -> host:%d", strings.Join(p.Hosts(), ", "), p.Upstream)
 	}
 	if site(a) != site(b) {
 		out = append(out, fmt.Sprintf("site      %s  ->  %s", site(a), site(b)))
@@ -181,5 +191,6 @@ func init() {
 	setCmd.Flags().BoolVar(&setNoSite, "no-site", false, "database only: remove the route and release the port")
 	setCmd.Flags().BoolVar(&setSite, "site", true, "give a database-only project a route again (needs --upstream)")
 	setCmd.Flags().StringVar(&setPath, "path", "", "repository path")
+	setCmd.Flags().BoolVar(&setWildcard, "wildcard", false, "also route every subdomain, *.<host>, to the app")
 	root.AddCommand(setCmd)
 }
